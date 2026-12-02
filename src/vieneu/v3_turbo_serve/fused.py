@@ -391,6 +391,11 @@ class FusedFrame:
         self.all_done = torch.zeros((), device=dev, dtype=torch.bool)
 
         # Capture on a side stream after warm-up runs, as CUDA graphs require.
+        # Other devices (Apple MPS) have no graphs: ``run`` calls the body per
+        # frame, which still keeps the penalty, sampling and cache on the device.
+        self.graph = None
+        if dev.type != "cuda":
+            return
         s = torch.cuda.Stream()
         s.wait_stream(torch.cuda.current_stream())
         with torch.cuda.stream(s), torch.no_grad():
@@ -457,7 +462,10 @@ class FusedFrame:
             if on_frame is not None:
                 on_frame()
             with CAPTURE_LOCK.shared():
-                self.graph.replay()
+                if self.graph is not None:
+                    self.graph.replay()
+                else:
+                    self._body()
                 done = bool(self.all_done)
             if done:
                 break

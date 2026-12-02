@@ -522,11 +522,12 @@ class V3TurboVieNeuTTS(BaseVieneuTTS):
                     self._batch_engine = engine
         return self._batch_engine
 
-    def _fused_available(self) -> bool:
-        """The batch engine runs frames as CUDA graphs here (see fused.py)."""
+    def _fused_available(self, devices=("cuda",)) -> bool:
+        """The batch engine runs fused frames here (see fused.py): CUDA graphs by
+        default; pass ``("cuda", "mps")`` to also count the eager body on MPS."""
         eng = self._get_batch_engine()
         return bool(eng is not None and getattr(eng, "use_fused", False)
-                    and getattr(self.engine.device, "type", "") == "cuda")
+                    and getattr(self.engine.device, "type", "") in devices)
 
     def _get_stream_scheduler(self):
         """Lazily build the continuous-batching stream scheduler (CUDA only).
@@ -577,8 +578,9 @@ class V3TurboVieNeuTTS(BaseVieneuTTS):
         # engine. On CUDA the batch engine's fused CUDA graph beats it even
         # at B=1 — measured 2.3 s → 0.38 s for one sentence — so every chunk
         # goes through the batch engine there; groups of ``batch_size`` still
-        # decide how many share a forward.
-        if engine is None and self._fused_available():
+        # decide how many share a forward. Same on Apple MPS (eager fused body,
+        # M1 Max, torch 2.15): one sentence at a time RTF 0.48 → 0.25.
+        if engine is None and self._fused_available(("cuda", "mps")):
             engine = self._get_batch_engine()
         phs = [_phonemize(c, phoneme_dict) for c in chunks]
 

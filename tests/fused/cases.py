@@ -3,7 +3,7 @@
 Chạy trong tiến trình riêng bởi ``tests/test_fused_frame.py`` (tên tệp cố ý không khớp ``test_*`` để pytest không tự gom vào tiến trình chính) — vài module
 test cùng thư mục thay ``torch`` trong ``sys.modules`` bằng stub lúc import,
 mà phần này cần torch thật. Lịch sử phạt lặp và sampler chạy được trên CPU
-nên không cần GPU; phần backbone/graph chỉ chạy khi có CUDA (skip nếu không).
+nên không cần GPU; phần backbone chạy khi có GPU (CUDA hoặc Apple MPS), graph chỉ trên CUDA.
 """
 import math
 import random
@@ -15,6 +15,13 @@ torch = pytest.importorskip("torch")
 from vieneu._v3_turbo_engine.rep_history import RepetitionHistory
 from vieneu.v3_turbo_serve.batched_acoustic import _sample_batched
 from vieneu.v3_turbo_serve.fused import GpuRepHistory, batch_bucket, cache_len_bucket, sample_gpu
+
+
+# GPUs the batch path runs on: CUDA replays a captured graph per frame, Apple MPS
+# runs the same frame body eagerly.
+GPU_DEVICES = [d for d, ok in (("cuda", torch.cuda.is_available()),
+                               ("mps", torch.backends.mps.is_available())) if ok] or [
+    pytest.param("cuda", marks=pytest.mark.skip(reason="needs a GPU"))]
 
 
 def _seen(h: GpuRepHistory, b: int, ch: int) -> set:
@@ -80,13 +87,14 @@ def test_buckets():
     assert cache_len_bucket(5000, 2048) == 2048
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
-def test_static_backbone_matches_hf_in_fp32():
-    """Bước giải mã trên cache tĩnh phải khớp HF DynamicCache (fp32: ~1e-6)."""
+@pytest.mark.parametrize("device", GPU_DEVICES)
+def test_static_backbone_matches_hf_in_fp32(device):
+    """Bước giải mã trên cache tĩnh phải khớp HF DynamicCache (fp32: ~1e-6).
+    Hai prompt khác độ dài nên prefill có left-padding (trên MPS từng ra NaN)."""
     from vieneu import Vieneu
     from vieneu.v3_turbo_serve.fused import StaticBackbone
 
-    tts = Vieneu(mode="v3turbo", device="cuda", backend="pytorch", dtype="float32")
+    tts = Vieneu(mode="v3turbo", device=device, backend="pytorch", dtype="float32")
     eng = tts._get_batch_engine()
     voice = tts.get_preset_voice()
     reqs = [{"text": t, "speaker_emb": voice["speaker_emb"], "ref_codes": voice["codes"]}
@@ -103,13 +111,13 @@ def test_static_backbone_matches_hf_in_fp32():
         assert torch.allclose(h_ref, h_new, atol=1e-4, rtol=1e-4)
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
-def test_frame_hook_stops_a_running_batch_within_frames():
+@pytest.mark.parametrize("device", GPU_DEVICES)
+def test_frame_hook_stops_a_running_batch_within_frames(device):
     """Một server dừng giữa chừng bằng cách raise từ ``frame_hook`` — phải ăn
     sau vài khung, không phải sau cả batch."""
     from vieneu import Vieneu
 
-    tts = Vieneu(mode="v3turbo", device="cuda", backend="pytorch")
+    tts = Vieneu(mode="v3turbo", device=device, backend="pytorch")
     eng = tts._get_batch_engine()
     calls = []
 

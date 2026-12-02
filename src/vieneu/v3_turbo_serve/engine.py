@@ -262,7 +262,9 @@ class V3TurboBatchEngine:
             batch_spk = torch.cat(spk_list, dim=0) if (spk_list and spk_list[0] is not None) else None
         B = len(requests)
 
-        if self.use_fused and dev.type == "cuda":
+        # CUDA replays a captured graph per frame; MPS runs the same frame body
+        # eagerly (fused.py), which keeps the repetition penalty on the device.
+        if self.use_fused and dev.type in ("cuda", "mps"):
             return self._generate_codes_fused(
                 embeds_list, batch_spk, frame_caps,
                 temperature=temperature, top_k=top_k, top_p=top_p,

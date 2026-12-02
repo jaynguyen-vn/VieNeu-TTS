@@ -69,7 +69,7 @@ class VieNeuTTSv3Turbo:
             checkpoint_path: HF repo id or local directory of the v3 Turbo model.
             model_subfolder: subfolder inside the repo holding the weights/tokenizer
                 (the speaker encoder + denoiser are read from the repo root).
-            device: ``"auto"`` | ``"cpu"`` | ``"cuda"``.
+            device: ``"auto"`` | ``"cpu"`` | ``"cuda"`` | ``"mps"`` (Apple GPU).
             dtype: ``"auto"`` | ``"float32"`` | ``"bfloat16"`` | ``"float16"``.
         """
         self._lock = threading.RLock()
@@ -93,6 +93,11 @@ class VieNeuTTSv3Turbo:
             except Exception:
                 pass
         self.model = load_v3_turbo_checkpoint(checkpoint_path, device=self.device, dtype=self.dtype, subfolder=model_subfolder).eval()
+        if self.device.type == "mps":
+            # On MPS, SDPA returns NaN for the fully-masked query rows of a
+            # left-padded batch prefill, and the NaN keys then poison every row
+            # (torch 2.8). Eager attention masks with the dtype minimum instead.
+            self.model.semantic_backbone.config._attn_implementation = "eager"
         self.audio_tokenizer = AutoModel.from_pretrained(
             moss_tokenizer_path, trust_remote_code=moss_trust_remote_code(moss_tokenizer_path)).to(self.device).eval()
 
